@@ -2,6 +2,8 @@
 #include "peprocessor.h"
 #include "seprocessor.h"
 #include "overlapanalysis.h"
+#include "filter_simd.h"
+#include "cpuid.h"
 
 Filter::Filter(Options* opt){
     mOptions = opt;
@@ -26,17 +28,25 @@ int Filter::passFilter(Read* r) {
         const char* seqstr = r->mSeq->c_str();
         const char* qualstr = r->mQuality->c_str();
 
-        for(int i=0; i<rlen; i++) {
-            char base = seqstr[i];
-            char qual = qualstr[i];
+        // Use SIMD if available and sequence is long enough
+        if (rlen >= 16 && CPUID::hasSSE4_2()) {
+            FilterSIMD::processQualitySIMD(seqstr, qualstr, rlen, 
+                                           mOptions->qualfilter.qualifiedQual,
+                                           totalQual, lowQualNum, nBaseNum);
+        } else {
+            // Scalar fallback
+            for(int i=0; i<rlen; i++) {
+                char base = seqstr[i];
+                char qual = qualstr[i];
 
-            totalQual += qual - 33;
+                totalQual += qual - 33;
 
-            if(qual < mOptions->qualfilter.qualifiedQual)
-                lowQualNum ++;
+                if(qual < mOptions->qualfilter.qualifiedQual)
+                    lowQualNum ++;
 
-            if(base == 'N')
-                nBaseNum++;
+                if(base == 'N')
+                    nBaseNum++;
+            }
         }
     }
 
@@ -121,14 +131,17 @@ Read* Filter::trimAndCut(Read* r, int front, int tail, int& frontTrimmed) {
         for(int i=0; i<w-1; i++)
             totalQual += qualstr[s+i];
 
+        // Pre-compute threshold to avoid floating point division in loop
+        int threshold = (33 + mOptions->qualityCut.qualityFront) * w;
+        
         for(s=front; s+w<l-tail; s++) {
             totalQual += qualstr[s+w-1];
             // rolling
             if(s > front) {
                 totalQual -= qualstr[s-1];
             }
-            // add 33 for phred33 transforming
-            if((double)totalQual / (double)w >= 33 + mOptions->qualityCut.qualityFront)
+            // Compare integers instead of floating point
+            if(totalQual >= threshold)
                 break;
         }
 
@@ -156,14 +169,17 @@ Read* Filter::trimAndCut(Read* r, int front, int tail, int& frontTrimmed) {
 
         bool foundLowQualWindow = false;
 
+        // Pre-compute threshold to avoid floating point division in loop
+        int threshold = (33 + mOptions->qualityCut.qualityRight) * w;
+        
         for(s=front; s+w<l-tail; s++) {
             totalQual += qualstr[s+w-1];
             // rolling
             if(s > front) {
                 totalQual -= qualstr[s-1];
             }
-            // add 33 for phred33 transforming
-            if((double)totalQual / (double)w < 33 + mOptions->qualityCut.qualityRight) {
+            // Compare integers instead of floating point
+            if(totalQual < threshold) {
                 foundLowQualWindow = true;
                 break;
             }
@@ -190,14 +206,17 @@ Read* Filter::trimAndCut(Read* r, int front, int tail, int& frontTrimmed) {
         for(int i=0; i<w-1; i++)
             totalQual += qualstr[t-i];
 
+        // Pre-compute threshold to avoid floating point division in loop
+        int threshold = (33 + mOptions->qualityCut.qualityTail) * w;
+        
         for(t=l-tail-1; t-w>=front; t--) {
             totalQual += qualstr[t-w+1];
             // rolling
             if(t < l-tail-1) {
                 totalQual -= qualstr[t+1];
             }
-            // add 33 for phred33 transforming
-            if((double)totalQual / (double)w >= 33 + mOptions->qualityCut.qualityTail)
+            // Compare integers instead of floating point
+            if(totalQual >= threshold)
                 break;
         }
 

@@ -1,5 +1,7 @@
 #include "matcher.h"
 #include "overlapanalysis.h"
+#include "overlapanalysis_simd.h"
+#include "cpuid.h"
 
 OverlapAnalysis::OverlapAnalysis(){
 }
@@ -36,11 +38,23 @@ OverlapResult OverlapAnalysis::analyze(string*  r1, string*  r2, int diffLimit, 
 
         diff = 0;
         int i = 0;
-        for (i=0; i<overlap_len; i++) {
-            if (str1[offset + i] != str2[i]){
-                diff += 1;
-                if (diff > overlapDiffLimit && i < complete_compare_require)
-                    break;
+        // Use SIMD for mismatch counting if available
+        if (overlap_len >= 16 && CPUID::hasSSE4_2()) {
+            diff = OverlapAnalysisSIMD::countMismatchesSIMD(str1 + offset, str2, overlap_len, overlapDiffLimit);
+            i = overlap_len;
+            // Early termination check
+            if (diff > overlapDiffLimit && overlap_len < complete_compare_require) {
+                offset += 1;
+                continue;
+            }
+        } else {
+            // Scalar fallback
+            for (i=0; i<overlap_len; i++) {
+                if (str1[offset + i] != str2[i]){
+                    diff += 1;
+                    if (diff > overlapDiffLimit && i < complete_compare_require)
+                        break;
+                }
             }
         }
         
@@ -71,11 +85,23 @@ OverlapResult OverlapAnalysis::analyze(string*  r1, string*  r2, int diffLimit, 
 
         diff = 0;
         int i = 0;
-        for (i=0; i<overlap_len; i++) {
-            if (str1[i] != str2[-offset + i]){
-                diff += 1;
-                if (diff > overlapDiffLimit && i < complete_compare_require)
-                    break;
+        // Use SIMD for mismatch counting if available
+        if (overlap_len >= 16 && CPUID::hasSSE4_2()) {
+            diff = OverlapAnalysisSIMD::countMismatchesSIMD(str1, str2 - offset, overlap_len, overlapDiffLimit);
+            i = overlap_len;
+            // Early termination check
+            if (diff > overlapDiffLimit && overlap_len < complete_compare_require) {
+                offset -= 1;
+                continue;
+            }
+        } else {
+            // Scalar fallback
+            for (i=0; i<overlap_len; i++) {
+                if (str1[i] != str2[-offset + i]){
+                    diff += 1;
+                    if (diff > overlapDiffLimit && i < complete_compare_require)
+                        break;
+                }
             }
         }
         

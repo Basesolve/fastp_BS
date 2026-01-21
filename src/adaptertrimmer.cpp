@@ -1,5 +1,7 @@
 #include "adaptertrimmer.h"
 #include "matcher.h"
+#include "adaptertrimmer_simd.h"
+#include "cpuid.h"
 
 AdapterTrimmer::AdapterTrimmer(){
 }
@@ -22,8 +24,15 @@ bool AdapterTrimmer::trimByOverlapAnalysis(Read* r1, Read* r2, FilterResult* fr,
 
         int len1 = min(r1->length(), ol + frontTrimmed2);
         int len2 = min(r2->length(), ol + frontTrimmed1);
-        string adapter1 = r1->mSeq->substr(len1, r1->length() - len1);
-        string adapter2 = r2->mSeq->substr(len2, r2->length() - len2);
+        // Use string views/pointers to reduce allocations
+        const char* adapter1_start = r1->mSeq->c_str() + len1;
+        int adapter1_len = r1->length() - len1;
+        const char* adapter2_start = r2->mSeq->c_str() + len2;
+        int adapter2_len = r2->length() - len2;
+        
+        // Only create strings if needed for reporting
+        string adapter1(adapter1_start, adapter1_len);
+        string adapter2(adapter2_start, adapter2_len);
 
         if(_DEBUG) {
             cerr << adapter1 << endl;
@@ -94,17 +103,27 @@ bool AdapterTrimmer::trimBySequence(Read* r, FilterResult* fr, string& adapterse
     for(pos = start; pos<rlen-matchReq; pos++) {
         int cmplen = min(rlen - pos, alen);
         int allowedMismatch = cmplen/allowOneMismatchForEach;
-        int mismatch = 0;
-        bool matched = true;
-        for(int i=max(0, -pos); i<cmplen; i++) {
-            if( adata[i] != rdata[i+pos] ){
-                mismatch++;
-                if(mismatch > allowedMismatch) {
-                    matched = false;
-                    break;
+        bool matched = false;
+        
+        // Use SIMD if available and sequence is long enough
+        if (cmplen >= 16 && CPUID::hasSSE4_2()) {
+            int start_offset = max(0, -pos);
+            matched = AdapterTrimmerSIMD::matchAdapterSIMD(rdata, adata + start_offset, pos + start_offset, cmplen - start_offset, allowedMismatch);
+        } else {
+            // Scalar fallback
+            int mismatch = 0;
+            matched = true;
+            for(int i=max(0, -pos); i<cmplen; i++) {
+                if( adata[i] != rdata[i+pos] ){
+                    mismatch++;
+                    if(mismatch > allowedMismatch) {
+                        matched = false;
+                        break;
+                    }
                 }
             }
         }
+        
         if(matched) {
             found = true;
             break;

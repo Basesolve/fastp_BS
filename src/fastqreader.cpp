@@ -27,8 +27,8 @@ SOFTWARE.
 #include <string.h>
 #include <cassert>
 
-#define FQ_BUF_SIZE (1<<23)
-#define IGZIP_IN_BUF_SIZE (1<<22)
+#define FQ_BUF_SIZE (1<<24)
+#define IGZIP_IN_BUF_SIZE (1<<23)
 #define GZIP_HEADER_BYTES_REQ (1<<16)
 
 FastqReader::FastqReader(string filename, bool hasQuality, bool phred64){
